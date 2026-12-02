@@ -48,4 +48,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: dia-net-kotlin-release-apk
-         path: app/build/outputs/apk/**/*.apk
+          path: app/build/outputs/apk/**/*.apk

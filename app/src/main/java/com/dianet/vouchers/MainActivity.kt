@@ -1,5 +1,5 @@
 package com.dianet.vouchers
-@file:OptIn(ExperimentalMaterial3Api::class)
+
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -23,19 +23,81 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Badge
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,7 +132,6 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import kotlin.math.abs
 
 // ==================== DATA MODELS ====================
 
@@ -104,7 +165,7 @@ data class ArchiveEntry(
     val timestamp: String,
     val monthKey: String,
     val completed: Boolean,
-    val failReason: String = "", // "NONE" | "ALT_ID" | "MISSING_DATA" | "NO_STOCK" | "SMS_FAILED"
+    val failReason: String = "",
     val customerName: String = "",
     val phoneOrId: String = "",
     val categoryName: String = "",
@@ -147,7 +208,7 @@ data class AppState(
     val globalRewardSameCategory: Boolean = true,
     val promoFooter: String = "شكراً لاشتراكك في شبكة ضياء نت.",
     val footerDoubleSpace: Boolean = false,
-    val backupScheduleMode: String = "DAILY", // "MULTI_DAILY" | "DAILY" | "WEEKLY" | "MONTHLY" | "MANUAL"
+    val backupScheduleMode: String = "DAILY",
     val backupTimesText: String = "08:00, 12:00, 22:00",
     val backupDayOfWeek: Int = Calendar.FRIDAY,
     val backupDayOfMonth: Int = 1,
@@ -259,16 +320,14 @@ object DiaNetStore {
     private fun currentMonthKey(): String =
         SimpleDateFormat("yyyy-MM", Locale.getDefault()).format(Date())
 
-    // Flexible matching for deposit words like اضيف / أضيف / أضف / أُضيف even with diacritics
     private fun startsWithDepositKeyword(text: String): Boolean {
         val cleaned = text.trim()
-            .replace(Regex("[\\u064B-\\u065F\\u0670]"), "") // strip Arabic diacritics
+            .replace(Regex("[\\u064B-\\u065F\\u0670]"), "")
         val firstToken = cleaned.split(Regex("\\s+")).firstOrNull()?.lowercase(Locale.ROOT) ?: return false
         val normalizedToken = firstToken
             .replace('أ', 'ا')
             .replace('إ', 'ا')
             .replace('آ', 'ا')
-        // Matches variants of اضيف / أضيف / أضف with optional typos within 1 edit on prefix
         if (normalizedToken == "اضيف" || normalizedToken == "اضف" || normalizedToken.startsWith("اضيف")) {
             return true
         }
@@ -288,7 +347,6 @@ object DiaNetStore {
         return dp[a.length][b.length]
     }
 
-    // Extract amount separated from attached currency suffixes like 100ر.ي or 500ريال or 10$
     private fun extractDepositAmount(text: String): Int? {
         val cleaned = text.replace(Regex("[\\u064B-\\u065F\\u0670]"), "")
         val match = Regex("(?:اضيف|اضف)\\s*(\\d{1,7})(?:\\s*(?:ر\\.ي|ريال|ر\\.س|دولار|\\$|يمني|سعودي|[a-zA-Z]+))?")
@@ -313,18 +371,16 @@ object DiaNetStore {
             .replace(Regex("\\*+"), "")
             .trim()
 
-        // If afterFrom is purely digits (like 1039501), treat as alternate/short identifier with no clear name
         val cleanName = if (namePart.matches(Regex("^\\d+$"))) "" else namePart
         val fallbackId = if (phone.isNotEmpty()) phone else {
-            val anyNum = Regex("\\b(\\d{4,10})\\b").find(afterFrom)?.value ?: ""
-            anyNum
+            Regex("\\b(\\d{4,10})\\b").find(afterFrom)?.value ?: ""
         }
         return cleanName to fallbackId
     }
 
     @Synchronized
     fun processIncomingEvent(
-        sourceType: String, // "SMS" | "APP_NOTIF"
+        sourceType: String,
         senderOrPackage: String,
         body: String
     ) {
@@ -342,7 +398,7 @@ object DiaNetStore {
                     senderOrPackage.equals(wallet.appPackageName, ignoreCase = true)
                 else -> false
             }
-        } ?: return // Strictly ignore any unapproved sender/app to save CPU & prevent spoofing
+        } ?: return
 
         val trimmed = body.trim()
         if (trimmed.isEmpty() || trimmed.contains("خصم")) return
@@ -355,18 +411,15 @@ object DiaNetStore {
         val prevBalance = current.lastBalanceByWallet[matchedWallet.id]
         val fingerprint = "${matchedWallet.id}|$amount|${balance ?: -1}|$extractedId|${senderName.lowercase(Locale.ROOT)}"
 
-        // Prevent duplicate processing when opening notifications or re-reading same event
         if (current.processedFingerprints.contains(fingerprint)) {
             return
         }
-        // If balance is unchanged and same amount for same wallet within rapid re-scan, skip duplicate
         if (balance != null && prevBalance != null && balance == prevBalance) {
             return
         }
 
         val matchingCategory = current.categories.firstOrNull { !it.isOfferOnly && it.price == amount }
         if (matchingCategory == null) {
-            // Unmatched price: record silently without deducting cards
             val entry = ArchiveEntry(
                 id = nextId(),
                 timestamp = nowFormatted(),
@@ -391,7 +444,6 @@ object DiaNetStore {
 
         val isFullPhone = extractedId.matches(Regex("^\\d{9}$"))
         val isAlternateId = !isFullPhone && senderName.isBlank() && extractedId.isNotEmpty()
-        val isMissingData = !isFullPhone && !isAlternateId
 
         if (!isFullPhone) {
             val reasonCode = if (isAlternateId) "ALT_ID" else "MISSING_DATA"
@@ -429,7 +481,6 @@ object DiaNetStore {
             return
         }
 
-        // Valid 9-digit phone -> dispense card ONLY if SMS succeeds
         dispenseCard(
             phone = extractedId,
             customerName = senderName,
@@ -534,7 +585,6 @@ object DiaNetStore {
             return false
         }
 
-        // Deduct card ONLY after SMS dispatch succeeds
         val monthKey = currentMonthKey()
         category.availableCards.removeAt(0)
         category.usedCards.add(0, cardToSend)
@@ -564,7 +614,6 @@ object DiaNetStore {
             )
         )
 
-        // Check reward / offer card if target reached
         if (category.pointsEnabled && targetPts > 0 && (prevCatPoints + 1) >= targetPts) {
             val useSameCategory = category.rewardFromSameCategory && current.globalRewardSameCategory
             val rewardSourceCat = if (useSameCategory) {
@@ -605,7 +654,6 @@ object DiaNetStore {
 
         val updatedCustomersList = current.customers.filterNot { it.phone == phone } + updatedCustomer
 
-        // Check low stock threshold
         if (category.availableCards.size <= current.lowStockThreshold && current.notifyAdminOnLowStock && current.adminPhone.isNotBlank()) {
             sendSmsInternal(
                 current.adminPhone.trim(),
@@ -1194,7 +1242,7 @@ fun DiaNetRootShell(state: AppState) {
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                Icons.Filled.Wifi,
+                                Icons.Filled.Share,
                                 contentDescription = "شعار ضياء نت",
                                 tint = Color.White,
                                 modifier = Modifier.size(18.dp)
@@ -1224,7 +1272,6 @@ fun DiaNetRootShell(state: AppState) {
                     )
                 },
                 actions = {
-                    // Compact theme switcher pill in top bar
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = Color.White.copy(alpha = 0.14f),
@@ -1237,7 +1284,7 @@ fun DiaNetRootShell(state: AppState) {
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Icon(
-                                imageVector = if (state.darkTheme) Icons.Filled.DarkMode else Icons.Filled.LightMode,
+                                imageVector = if (state.darkTheme) Icons.Filled.Info else Icons.Filled.Star,
                                 contentDescription = "تبديل الوضع الليلي والنهاري",
                                 tint = Color(0xFF93C5FD),
                                 modifier = Modifier.size(16.dp)
@@ -1260,7 +1307,6 @@ fun DiaNetRootShell(state: AppState) {
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            // Dynamic top stats strip reflecting live database state
             StatsRibbon(
                 salesToday = todaySalesSum,
                 available = availableCount,
@@ -1270,7 +1316,6 @@ fun DiaNetRootShell(state: AppState) {
                 dark = state.darkTheme
             )
 
-            // Live status strip
             Surface(
                 color = if (state.darkTheme) Color(0xFF1B2432) else Color(0xFFEFF6FF),
                 modifier = Modifier.fillMaxWidth()
@@ -1384,15 +1429,15 @@ fun HomeGridScreen(
     onSelectRoute: (String) -> Unit
 ) {
     val items = listOf(
-        GridMenuItem("CATEGORIES", "باقات الكروت", "إضافة الباقات وتحديد السعر ($categoriesCount)", Icons.Outlined.Key),
-        GridMenuItem("FEED_PDF", "تغذية كروت الباقات", "استيراد PDF ومعاينة العدد ($availableCount)", Icons.Outlined.Inventory2),
-        GridMenuItem("OFFERS", "عروض الباقات", "نقاط مستقلة وربط العروض", Icons.Outlined.CardGiftcard),
-        GridMenuItem("ARCHIVE", "أرشيف الرسائل والكروت", "المكتمل، البديل، والناقص", Icons.Outlined.Assignment, badge = failedCount),
-        GridMenuItem("WALLETS", "المحافظ والبنوك", "جيب، جوالي، وان كاش والوسوم", Icons.Outlined.AccountBalanceWallet),
-        GridMenuItem("MANUAL_SEND", "إرسال يدوي", "إرسال عبر SMS فقط ($usedCount مرسل)", Icons.Outlined.Send),
-        GridMenuItem("SALES_CUSTOMERS", "المبيعات والعملاء", "إحصاءات الفترات وتصدير PDF", Icons.Outlined.Insights),
-        GridMenuItem("BACKUP", "النسخ الاحتياطي", "حفظ، استعادة، وجدولة مرنة", Icons.Outlined.Backup),
-        GridMenuItem("SETTINGS", "الإعدادات", "الإدارة، الشرائح، والمخزون", Icons.Outlined.Settings)
+        GridMenuItem("CATEGORIES", "باقات الكروت", "إضافة الباقات وتحديد السعر ($categoriesCount)", Icons.Filled.List),
+        GridMenuItem("FEED_PDF", "تغذية كروت الباقات", "استيراد PDF ومعاينة العدد ($availableCount)", Icons.Filled.Add),
+        GridMenuItem("OFFERS", "عروض الباقات", "نقاط مستقلة وربط العروض", Icons.Filled.Star),
+        GridMenuItem("ARCHIVE", "أرشيف الرسائل والكروت", "المكتمل، البديل، والناقص", Icons.Filled.Info, badge = failedCount),
+        GridMenuItem("WALLETS", "المحافظ والبنوك", "جيب، جوالي، وان كاش والوسوم", Icons.Filled.AccountBalanceWallet),
+        GridMenuItem("MANUAL_SEND", "إرسال يدوي", "إرسال عبر SMS فقط ($usedCount مرسل)", Icons.Filled.Send),
+        GridMenuItem("SALES_CUSTOMERS", "المبيعات والعملاء", "إحصاءات الفترات وتصدير التقرير", Icons.Filled.Phone),
+        GridMenuItem("BACKUP", "النسخ الاحتياطي", "حفظ، استعادة، وجدولة مرنة", Icons.Filled.Refresh),
+        GridMenuItem("SETTINGS", "الإعدادات", "الإدارة، الشرائح، والمخزون", Icons.Filled.Settings)
     )
 
     LazyVerticalGrid(
@@ -1540,6 +1585,7 @@ fun FeedPdfScreen(state: AppState) {
     val scope = rememberCoroutineScope()
     val allCats = state.categories
     var selectedCat by remember(allCats) { mutableStateOf(allCats.firstOrNull()) }
+    var menuExpanded by remember { mutableStateOf(false) }
     var extractedPreview by remember { mutableStateOf<List<String>>(emptyList()) }
     var loadingPdf by remember { mutableStateOf(false) }
 
@@ -1561,23 +1607,24 @@ fun FeedPdfScreen(state: AppState) {
             return
         }
 
-        var expanded by remember { mutableStateOf(false) }
-        ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
-            OutlinedTextField(
-                value = selectedCat?.let { "${it.name}${if (it.isOfferOnly) " [عرض]" else " (${it.price} ر.ي)"}" } ?: "",
-                onValueChange = {},
-                readOnly = true,
-                label = { Text("اختر الباقة المراد تغذيتها") },
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                modifier = Modifier.menuAnchor().fillMaxWidth()
-            )
-            ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        Box {
+            OutlinedButton(
+                onClick = { menuExpanded = true },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = selectedCat?.let { "الباقة: ${it.name}${if (it.isOfferOnly) " [عرض]" else " (${it.price} ر.ي)"}" } ?: "اختر الباقة",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                 allCats.forEach { cat ->
                     DropdownMenuItem(
                         text = { Text("${cat.name} (${cat.availableCards.size} متاح)") },
                         onClick = {
                             selectedCat = cat
-                            expanded = false
+                            menuExpanded = false
                         }
                     )
                 }
@@ -1589,7 +1636,7 @@ fun FeedPdfScreen(state: AppState) {
                 onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
                 modifier = Modifier.weight(1f)
             ) {
-                Icon(Icons.Filled.PictureAsPdf, contentDescription = null)
+                Icon(Icons.Filled.Add, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
                 Text("اختيار ملف PDF")
             }
@@ -1767,11 +1814,19 @@ fun OffersScreen(state: AppState) {
                     if (cat.pointsEnabled) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("هدف النقاط: ${cat.pointsTarget}", modifier = Modifier.weight(1f))
-                            IconButton(onClick = { if (cat.pointsTarget > 1) { cat.pointsTarget--; DiaNetStore.updateStateAndSave { it } } }) {
-                                Icon(Icons.Filled.Close, contentDescription = null)
+                            IconButton(onClick = {
+                                if (cat.pointsTarget > 1) {
+                                    cat.pointsTarget--
+                                    DiaNetStore.updateStateAndSave { it }
+                                }
+                            }) {
+                                Icon(Icons.Filled.Close, contentDescription = "تقليل")
                             }
-                            IconButton(onClick = { cat.pointsTarget++; DiaNetStore.updateStateAndSave { it } }) {
-                                Icon(Icons.Filled.Add, contentDescription = null)
+                            IconButton(onClick = {
+                                cat.pointsTarget++
+                                DiaNetStore.updateStateAndSave { it }
+                            }) {
+                                Icon(Icons.Filled.Add, contentDescription = "زيادة")
                             }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1786,7 +1841,10 @@ fun OffersScreen(state: AppState) {
                         }
                         if (!cat.rewardFromSameCategory && offerCats.isNotEmpty()) {
                             Text("ربط بباقة عرض محددة:", fontSize = 12.sp)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.horizontalScroll(rememberScrollState())
+                            ) {
                                 offerCats.forEach { off ->
                                     FilterChip(
                                         selected = cat.rewardOfferCategoryId == off.id,
@@ -1809,8 +1867,8 @@ fun OffersScreen(state: AppState) {
 @Composable
 fun ArchiveScreen(state: AppState) {
     val clipboard = LocalClipboardManager.current
-    var tabIndex by remember { mutableStateOf(0) } // 0 = مكتمل, 1 = غير مكتمل
-    var subFilter by remember { mutableStateOf("ALL") } // "ALL" | "ALT_ID" | "MISSING_DATA"
+    var tabIndex by remember { mutableIntStateOf(0) }
+    var subFilter by remember { mutableStateOf("ALL") }
 
     Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
         TabRow(selectedTabIndex = tabIndex) {
@@ -1844,7 +1902,7 @@ fun ArchiveScreen(state: AppState) {
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
-                                    imageVector = if (item.completed) Icons.Filled.CheckCircle else Icons.Filled.Error,
+                                    imageVector = if (item.completed) Icons.Filled.CheckCircle else Icons.Filled.Warning,
                                     contentDescription = null,
                                     tint = if (item.completed) Color(0xFF16A34A) else Color(0xFFDC2626)
                                 )
@@ -1863,7 +1921,7 @@ fun ArchiveScreen(state: AppState) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("الكرت: ${item.cardCode}", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
                                 IconButton(onClick = { clipboard.setText(AnnotatedString(item.cardCode)) }) {
-                                    Icon(Icons.Filled.ContentCopy, contentDescription = "نسخ الكرت", modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Filled.Check, contentDescription = "نسخ الكرت", modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -1878,7 +1936,7 @@ fun ArchiveScreen(state: AppState) {
                             Text(reasonLabel, fontSize = 12.sp, color = Color(0xFFEF4444))
                             if (item.phoneOrId.isNotBlank()) {
                                 IconButton(onClick = { clipboard.setText(AnnotatedString(item.phoneOrId)) }) {
-                                    Icon(Icons.Filled.ContentCopy, contentDescription = "نسخ الرقم/المعرف", modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Filled.Check, contentDescription = "نسخ الرقم/المعرف", modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -1965,6 +2023,7 @@ fun WalletsScreen(state: AppState) {
 fun ManualSmsScreen(state: AppState) {
     val mainCats = state.categories.filter { !it.isOfferOnly }
     var selectedCat by remember(mainCats) { mutableStateOf(mainCats.firstOrNull()) }
+    var menuExpanded by remember { mutableStateOf(false) }
     var phoneInput by remember { mutableStateOf("") }
     var feedback by remember { mutableStateOf("") }
 
@@ -1973,23 +2032,24 @@ fun ManualSmsScreen(state: AppState) {
             Text("لا توجد باقات متاحة.")
             return
         }
-        var expanded by remember { mutableStateOf(false) }
-        ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
-            OutlinedTextField(
-                value = selectedCat?.let { "${it.name} (${it.price} ر.ي)" } ?: "",
-                onValueChange = {},
-                readOnly = true,
-                label = { Text("اختر الباقة") },
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                modifier = Modifier.menuAnchor().fillMaxWidth()
-            )
-            ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        Box {
+            OutlinedButton(
+                onClick = { menuExpanded = true },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = selectedCat?.let { "الباقة: ${it.name} (${it.price} ر.ي)" } ?: "اختر الباقة",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                 mainCats.forEach { cat ->
                     DropdownMenuItem(
                         text = { Text("${cat.name} • متاح: ${cat.availableCards.size}") },
                         onClick = {
                             selectedCat = cat
-                            expanded = false
+                            menuExpanded = false
                         }
                     )
                 }
@@ -2047,8 +2107,7 @@ fun ManualSmsScreen(state: AppState) {
 @Composable
 fun SalesAndCustomersScreen(state: AppState) {
     val ctx = LocalContext.current
-    val currentMonth = remember { SimpleDateFormat("yyyy-MM", Locale.getDefault()).format(Date()) }
-    var selectedMonth by remember { mutableStateOf(currentMonth) }
+    val selectedMonth = remember { SimpleDateFormat("yyyy-MM", Locale.getDefault()).format(Date()) }
     val mainCats = state.categories.filter { !it.isOfferOnly }
 
     val totalMonthAmount = mainCats.sumOf { cat ->
@@ -2149,7 +2208,10 @@ fun BackupScreen(state: AppState) {
                         Text("حفظ نسخة احتياطية الآن")
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
                         listOf("MULTI_DAILY" to "أكثر من مرة", "DAILY" to "يومياً", "WEEKLY" to "أسبوعياً", "MONTHLY" to "شهرياً", "MANUAL" to "يدوي")
                             .forEach { (code, label) ->
                                 FilterChip(
@@ -2208,7 +2270,7 @@ fun SettingsScreen(state: AppState) {
     val sims = remember { DiaNetStore.getAvailableSims(ctx) }
     var adminPhone by remember { mutableStateOf(state.adminPhone) }
     var lowStockText by remember { mutableStateOf(state.lowStockThreshold.toString()) }
-    var selectedSim by remember { mutableStateOf(state.selectedSimSubId) }
+    var selectedSim by remember { mutableIntStateOf(state.selectedSimSubId) }
     var promoText by remember { mutableStateOf(state.promoFooter) }
     var doubleSpace by remember { mutableStateOf(state.footerDoubleSpace) }
     var autoTheme by remember { mutableStateOf(state.autoThemeByTime) }

@@ -31,6 +31,29 @@ jobs:
             fi
           fi
 
+      - name: Generate Launcher Icons from DiaNet Logo
+        run: |
+          python3 - <<'EOF'
+          import os, shutil
+
+          src = "app/src/main/res/drawable/logo_dianet.jpg"
+          mipmaps = [
+              "app/src/main/res/mipmap-mdpi",
+              "app/src/main/res/mipmap-hdpi",
+              "app/src/main/res/mipmap-xhdpi",
+              "app/src/main/res/mipmap-xxhdpi",
+              "app/src/main/res/mipmap-xxxhdpi",
+          ]
+          if os.path.exists(src):
+              for folder in mipmaps:
+                  os.makedirs(folder, exist_ok=True)
+                  shutil.copyfile(src, os.path.join(folder, "ic_launcher.jpg"))
+                  shutil.copyfile(src, os.path.join(folder, "ic_launcher_round.jpg"))
+              print("Launcher icons generated successfully from logo_dianet.jpg")
+          else:
+              print("logo_dianet.jpg not found yet; skipping custom icon copy")
+          EOF
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 

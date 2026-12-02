@@ -1525,7 +1525,7 @@ fun CategoriesScreen(state: AppState) {
                                 it.copy(categories = it.categories.filterNot { c -> c.id == cat.id })
                             }
                         }) {
-                            Icon(Icons.Filled.DeleteOutline, contentDescription = "حذف", tint = Color(0xFFEF4444))
+                            Icon(Icons.Filled.Delete, contentDescription = "حذف", tint = Color(0xFFEF4444))
                         }
                     }
                 }
@@ -1768,7 +1768,7 @@ fun OffersScreen(state: AppState) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("هدف النقاط: ${cat.pointsTarget}", modifier = Modifier.weight(1f))
                             IconButton(onClick = { if (cat.pointsTarget > 1) { cat.pointsTarget--; DiaNetStore.updateStateAndSave { it } } }) {
-                                Icon(Icons.Filled.Remove, contentDescription = null)
+                                Icon(Icons.Filled.Close, contentDescription = null)
                             }
                             IconButton(onClick = { cat.pointsTarget++; DiaNetStore.updateStateAndSave { it } }) {
                                 Icon(Icons.Filled.Add, contentDescription = null)

@@ -46,7 +46,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Icons.Filled.Phone
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Check
@@ -1433,7 +1433,7 @@ fun HomeGridScreen(
         GridMenuItem("FEED_PDF", "تغذية كروت الباقات", "استيراد PDF ومعاينة العدد ($availableCount)", Icons.Filled.Add),
         GridMenuItem("OFFERS", "عروض الباقات", "نقاط مستقلة وربط العروض", Icons.Filled.Star),
         GridMenuItem("ARCHIVE", "أرشيف الرسائل والكروت", "المكتمل، البديل، والناقص", Icons.Filled.Info, badge = failedCount),
-        GridMenuItem("WALLETS", "المحافظ والبنوك", "جيب، جوالي، وان كاش والوسوم", Icons.Filled.AccountBalanceWallet),
+        GridMenuItem("WALLETS", "المحافظ والبنوك", "جيب، جوالي، وان كاش والوسوم", Icons.Filled.Icons.Filled.Phone),
         GridMenuItem("MANUAL_SEND", "إرسال يدوي", "إرسال عبر SMS فقط ($usedCount مرسل)", Icons.Filled.Send),
         GridMenuItem("SALES_CUSTOMERS", "المبيعات والعملاء", "إحصاءات الفترات وتصدير التقرير", Icons.Filled.Phone),
         GridMenuItem("BACKUP", "النسخ الاحتياطي", "حفظ، استعادة، وجدولة مرنة", Icons.Filled.Refresh),

@@ -41,11 +41,11 @@ jobs:
           fi
           chmod +x ./gradlew
 
-      - name: Assemble Release APK
+      - name: Assemble Debug APK
         run: ./gradlew assembleDebug --no-daemon
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: dia-net-kotlin-release-apk
+          name: dia-net-kotlin-debug-apk
           path: app/build/outputs/apk/**/*.apk

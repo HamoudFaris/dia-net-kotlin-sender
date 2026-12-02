@@ -1596,10 +1596,17 @@ fun CategoriesScreen(state: AppState) {
 private fun parseCardCodesFromText(rawText: String): List<String> {
     val result = mutableListOf<String>()
     val seen = mutableSetOf<String>()
-    val tokens = rawText.split(Regex("[\\s,،;؛\\n\\r\\t|]+"))
+    val normalizedSeparators = rawText
+        .replace(',', ' ')
+        .replace('،', ' ')
+        .replace(';', ' ')
+        .replace('؛', ' ')
+        .replace('|', ' ')
+
+    val tokens = normalizedSeparators.split(Regex("\\s+"))
     for (rawToken in tokens) {
         val cleaned = rawToken.trim().trim('"', '\'', '[', ']', '(', ')')
-        if (cleaned.matches(Regex("[A-Za-z0-9_-]{4,28}")) && cleaned.any { it.isLetterOrDigit() }) {
+        if (cleaned.length in 3..40 && cleaned.any { it.isLetterOrDigit() }) {
             if (seen.add(cleaned)) {
                 result.add(cleaned)
             }
@@ -1689,7 +1696,9 @@ fun FeedPdfScreen(state: AppState) {
                         val freshCodes = extractedPreview.filterNot { existingSet.contains(it) }
                         target.availableCards.addAll(freshCodes)
                         DiaNetStore.updateStateAndSave {
-                            it.copy(statusBanner = "تمت إضافة ${freshCodes.size} كرتاً إلى ${target.name}")
+                            it.copy(
+                                statusBanner = "تم اعتماد ${freshCodes.size} كرتاً في ${target.name} (مكرر مستبعد: ${extractedPreview.size - freshCodes.size})"
+                            )
                         }
                         extractedPreview = emptyList()
                     },
@@ -1703,11 +1712,11 @@ fun FeedPdfScreen(state: AppState) {
         item {
             Card(shape = RoundedCornerShape(12.dp)) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("إضافة كروت نصياً (كل كرت في سطر أو مفصول بفاصلة/مسافة)", fontWeight = FontWeight.Bold)
+                    Text("إضافة كروت نصياً (كل مسافة أو سطر أو فاصلة تفصل بين كرت وآخر)", fontWeight = FontWeight.Bold)
                     OutlinedTextField(
                         value = manualTextInput,
                         onValueChange = { manualTextInput = it },
-                        label = { Text("ألصق أكواد الكروت هنا") },
+                        label = { Text("ألصق أكواد الكروت هنا مع الحفاظ على حالتها") },
                         minLines = 3,
                         maxLines = 6,
                         modifier = Modifier.fillMaxWidth()
@@ -1750,31 +1759,102 @@ fun FeedPdfScreen(state: AppState) {
         }
 
         item {
+            val previewRows = extractedPreview.takeLast(20)
             Card(shape = RoundedCornerShape(12.dp)) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("عدد الكروت المستخرجة والجاهزة للرفع: ${extractedPreview.size}", fontWeight = FontWeight.Bold)
-                    Text("آخر 20 كرتاً مستخرجاً للمطابقة قبل الاعتماد:", fontSize = 12.sp)
-                    val last20 = extractedPreview.takeLast(20)
-                    Text(
-                        text = if (last20.isEmpty()) "—" else last20.joinToString("  •  "),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp
-                    )
+                    Text("جدول معاينة آخر 20 كرتاً مستخرجاً قبل الاعتماد:", fontSize = 12.sp)
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("#", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.width(36.dp))
+                        Text("كود الكرت", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        Text("الحالة", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.width(72.dp))
+                    }
+
+                    if (previewRows.isEmpty()) {
+                        Text("لا توجد كروت مستخرجة حالياً", fontSize = 12.sp, modifier = Modifier.padding(8.dp))
+                    } else {
+                        previewRows.forEachIndexed { idx, code ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("${idx + 1}", fontSize = 12.sp, modifier = Modifier.width(36.dp))
+                                Text(
+                                    text = code,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "جاهز",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF16A34A),
+                                    modifier = Modifier.width(72.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
 
         selectedCat?.let { cat ->
             item {
+                val stockRows = cat.availableCards.takeLast(20)
                 Card(shape = RoundedCornerShape(12.dp)) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("حالة الباقة الآن: ${cat.name}", fontWeight = FontWeight.Bold)
-                        Text("إجمالي الكروت المتاحة: ${cat.availableCards.size}")
-                        Text(
-                            text = "آخر 20 كرتاً متاحاً في المخزون: ${cat.availableCards.takeLast(20).joinToString(" • ").ifBlank { "لا يوجد" }}",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp
-                        )
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("حالة الباقة الآن: ${cat.name} (إجمالي المتاح: ${cat.availableCards.size})", fontWeight = FontWeight.Bold)
+                        Text("جدول آخر 20 كرتاً متاحاً في المخزون:", fontSize = 12.sp)
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("#", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.width(36.dp))
+                            Text("كود الكرت", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                            Text("المخزون", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.width(72.dp))
+                        }
+
+                        if (stockRows.isEmpty()) {
+                            Text("لا يوجد كروت متاحة في هذه الباقة", fontSize = 12.sp, modifier = Modifier.padding(8.dp))
+                        } else {
+                            stockRows.forEachIndexed { idx, code ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("${idx + 1}", fontSize = 12.sp, modifier = Modifier.width(36.dp))
+                                    Text(
+                                        text = code,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "متاح",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.width(72.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1783,33 +1863,26 @@ fun FeedPdfScreen(state: AppState) {
 }
 
 private fun extractCodesFromPdfUriWithStatus(context: Context, uri: Uri): Pair<List<String>, String> {
-    val result = mutableListOf<String>()
-    val seen = mutableSetOf<String>()
     return try {
         val inputStream = context.contentResolver.openInputStream(uri)
             ?: return emptyList<String>() to "تعذر فتح ملف PDF المختار"
 
-        inputStream.use { input ->
+        val text = inputStream.use { input ->
             PDDocument.load(input).use { doc ->
                 val stripper = PDFTextStripper()
-                val text = stripper.getText(doc)
-                if (text.isBlank()) {
-                    return emptyList<String>() to "ملف PDF لا يحتوي على نص قابل للقراءة"
-                }
-                val matches = Regex("[A-Za-z0-9_-]{4,24}").findAll(text)
-                for (m in matches) {
-                    val token = m.value.trim()
-                    if (token.any { it.isLetterOrDigit() } && seen.add(token)) {
-                        result.add(token)
-                    }
-                }
+                stripper.getText(doc)
             }
         }
 
-        if (result.isEmpty()) {
-            emptyList<String>() to "تمت قراءة الملف ولكن لم يتم العثور على رموز مطابقة"
+        if (text.isBlank()) {
+            return emptyList<String>() to "ملف PDF لا يحتوي على نص قابل للقراءة"
+        }
+
+        val codes = parseCardCodesFromText(text)
+        if (codes.isEmpty()) {
+            emptyList<String>() to "تمت قراءة الملف ولكن لم يتم العثور على أكواد صالحة"
         } else {
-            result to "تم استخراج ${result.size} كرتاً وجاهز للاعتماد"
+            codes to "تم استخراج ${codes.size} كرتاً حسب المسافات والأسطر (مع الحفاظ على حالة الأحرف)"
         }
     } catch (e: Exception) {
         emptyList<String>() to "خطأ أثناء قراءة PDF: ${e.localizedMessage ?: "تعذر التحليل"}"

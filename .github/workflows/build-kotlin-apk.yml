@@ -1,16 +1,13 @@
-name: Build DiaNet Kotlin APK
+name: Build Kotlin APK
 
 on:
   push:
-    branches: [ "main", "master" ]
+    branches: [ "main" ]
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    env:
-      ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
     steps:
       - name: Checkout repository
@@ -19,56 +16,53 @@ jobs:
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
           java-version: '17'
+          distribution: 'temurin'
+          cache: gradle
 
-      - name: Ensure Android SDK & Platform 34
+      - name: Install ImageMagick for full-bleed icons
         run: |
-          mkdir -p "$ANDROID_HOME"
-          if [ ! -d "$ANDROID_HOME/platforms/android-34" ]; then
-            if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
-              yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "platforms;android-34" "build-tools;34.0.0" "platform-tools" || true
-            fi
+          sudo apt-get update -y
+          sudo apt-get install -y imagemagick
+
+      - name: Generate full-bleed launcher icons from logo_dianet.jpg
+        run: |
+          SRC="app/src/main/res/drawable/logo_dianet.jpg"
+          if [ ! -f "$SRC" ]; then
+            echo "Error: Missing $SRC"
+            exit 1
           fi
 
-      - name: Generate Launcher Icons from DiaNet Logo
-        run: |
-          python3 - <<'EOF'
-          import os, shutil
+          rm -rf app/src/main/res/mipmap-anydpi-v26
 
-          src = "app/src/main/res/drawable/logo_dianet.jpg"
-          mipmaps = [
-              "app/src/main/res/mipmap-mdpi",
-              "app/src/main/res/mipmap-hdpi",
-              "app/src/main/res/mipmap-xhdpi",
-              "app/src/main/res/mipmap-xxhdpi",
-              "app/src/main/res/mipmap-xxxhdpi",
-          ]
-          if os.path.exists(src):
-              for folder in mipmaps:
-                  os.makedirs(folder, exist_ok=True)
-                  shutil.copyfile(src, os.path.join(folder, "ic_launcher.jpg"))
-                  shutil.copyfile(src, os.path.join(folder, "ic_launcher_round.jpg"))
-              print("Launcher icons generated successfully from logo_dianet.jpg")
-          else:
-              print("logo_dianet.jpg not found yet; skipping custom icon copy")
-          EOF
+          declare -A DENSITIES=(
+            ["mipmap-mdpi"]=48
+            ["mipmap-hdpi"]=72
+            ["mipmap-xhdpi"]=96
+            ["mipmap-xxhdpi"]=144
+            ["mipmap-xxxhdpi"]=192
+          )
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+          for dir in "${!DENSITIES[@]}"; do
+            size="${DENSITIES[$dir]}"
+            mkdir -p "app/src/main/res/$dir"
+            convert "$SRC" \
+              -resize "${size}x${size}^" \
+              -gravity center \
+              -extent "${size}x${size}" \
+              -strip \
+              "app/src/main/res/$dir/ic_launcher.png"
+            cp "app/src/main/res/$dir/ic_launcher.png" "app/src/main/res/$dir/ic_launcher_round.png"
+          done
 
-      - name: Ensure Gradle Wrapper exists
-        run: |
-          if [ ! -f "./gradlew" ]; then
-            gradle wrapper --gradle-version 8.7 --distribution-type bin --no-daemon
-          fi
-          chmod +x ./gradlew
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
 
       - name: Assemble Debug APK
-        run: ./gradlew assembleDebug --no-daemon
+        run: ./gradlew assembleDebug
 
-      - name: Upload APK Artifact
+      - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: dia-net-kotlin-debug-apk
-          path: app/build/outputs/apk/**/*.apk
+          path: app/build/outputs/apk/debug/app-debug.apk

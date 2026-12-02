@@ -18,6 +18,7 @@ import android.service.notification.StatusBarNotification
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -377,6 +378,12 @@ object DiaNetStore {
         return cleanName to fallbackId
     }
 
+    private fun sendAdminAlert(current: AppState, titleLine: String, details: String) {
+        if (current.adminPhone.isBlank()) return
+        val msg = "تنبيه طوارئ - شبكة ضياء نت\n$titleLine\n$details"
+        sendSmsInternal(current.adminPhone.trim(), msg, current.selectedSimSubId)
+    }
+
     @Synchronized
     fun processIncomingEvent(
         sourceType: String,
@@ -468,13 +475,13 @@ object DiaNetStore {
                     statusBanner = "تنبيه: $reasonArabic ($amount ر.ي)"
                 )
             }
-            if (current.notifyAdminOnFailure && current.adminPhone.isNotBlank()) {
+            if (current.notifyAdminOnFailure) {
                 val info = if (isAlternateId) {
-                    "السبب: رقم بديل\nالمعرف/الرقم: $extractedId\nالمبلغ: $amount"
+                    "النوع: تعذر الإرسال / مراجعة\nالسبب: رقم بديل\nالمعرف: $extractedId\nالمبلغ: $amount ر.ي\nالمحفظة: ${matchedWallet.name}"
                 } else {
-                    "السبب: نقص بيانات\nالاسم: ${senderName.ifBlank { "لا يوجد" }}\nالرقم الناقص: ${extractedId.ifBlank { "لا يوجد" }}\nالمبلغ: $amount"
+                    "النوع: تعذر الإرسال / مراجعة\nالسبب: نقص بيانات\nالاسم: ${senderName.ifBlank { "لا يوجد" }}\nالرقم: ${extractedId.ifBlank { "لا يوجد" }}\nالمبلغ: $amount ر.ي\nالمحفظة: ${matchedWallet.name}"
                 }
-                sendSmsInternal(current.adminPhone.trim(), "تنبيه كروت ضياء نت\n$info", current.selectedSimSubId)
+                sendAdminAlert(current, "عملية لم تكتمل", info)
             }
             postSystemNotification("عملية بانتظار المراجعة", "$reasonArabic - $amount ر.ي")
             return
@@ -524,11 +531,11 @@ object DiaNetStore {
                     statusBanner = "نفاد كروت باقة ${category.name}!"
                 )
             }
-            if (current.notifyAdminOnFailure && current.adminPhone.isNotBlank()) {
-                sendSmsInternal(
-                    current.adminPhone.trim(),
-                    "تنبيه نفاد مخزون\nالباقة: ${category.name}\nالرقم المرسل إليه: $phone",
-                    current.selectedSimSubId
+            if (current.notifyAdminOnFailure || current.notifyAdminOnLowStock) {
+                sendAdminAlert(
+                    current,
+                    "نفاد مخزون وفشل إرسال كرت",
+                    "الباقة: ${category.name} (${category.price} ر.ي)\nالمتبقي: 0 كرت\nالعميل: $phone\nالمحفظة: $walletName"
                 )
             }
             return false
@@ -574,11 +581,11 @@ object DiaNetStore {
                     statusBanner = "فشل إرسال الرسالة النصية إلى $phone (لم يُخصم الكرت)"
                 )
             }
-            if (current.notifyAdminOnFailure && current.adminPhone.isNotBlank()) {
-                sendSmsInternal(
-                    current.adminPhone.trim(),
-                    "فشل إرسال SMS\nالرقم: $phone\nالباقة: ${category.name}",
-                    current.selectedSimSubId
+            if (current.notifyAdminOnFailure) {
+                sendAdminAlert(
+                    current,
+                    "فشل إرسال رسالة SMS",
+                    "الرقم: $phone\nالباقة: ${category.name} (${category.price} ر.ي)\nالكرت لم يُخصم وبقي في المخزون"
                 )
             }
             return false
@@ -653,11 +660,11 @@ object DiaNetStore {
 
         val updatedCustomersList = current.customers.filterNot { it.phone == phone } + updatedCustomer
 
-        if (category.availableCards.size <= current.lowStockThreshold && current.notifyAdminOnLowStock && current.adminPhone.isNotBlank()) {
-            sendSmsInternal(
-                current.adminPhone.trim(),
-                "تنبيه انخفاض مخزون\nالباقة: ${category.name}\nالمتبقي: ${category.availableCards.size} كرت",
-                current.selectedSimSubId
+        if (category.availableCards.size <= current.lowStockThreshold && current.notifyAdminOnLowStock) {
+            sendAdminAlert(
+                current,
+                "تنبيه نقص مخزون",
+                "الباقة: ${category.name} (${category.price} ر.ي)\nالمتبقي حالياً: ${category.availableCards.size} كرت\nحد التنبيه: ${current.lowStockThreshold}"
             )
         }
 
@@ -724,7 +731,7 @@ object DiaNetStore {
         val intent = Intent(ctx, MainActivity::class.java)
         val pi = PendingIntent.getActivity(ctx, 0, intent, PendingIntent.FLAG_IMMUTABLE)
         val n = NotificationCompat.Builder(ctx, "dianet_system_alerts")
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentTitle(title)
             .setContentText(message)
             .setContentIntent(pi)
@@ -1206,6 +1213,10 @@ fun DiaNetRootShell(state: AppState) {
     var currentRoute by remember { mutableStateOf("HOME") }
     val ctx = LocalContext.current
 
+    BackHandler(enabled = currentRoute != "HOME") {
+        currentRoute = "HOME"
+    }
+
     val mainCategories = remember(state.categories) { state.categories.filter { !it.isOfferOnly } }
     val availableCount = remember(mainCategories) { mainCategories.sumOf { it.availableCards.size } }
     val usedCount = remember(mainCategories) { mainCategories.sumOf { it.usedCards.size } }
@@ -1237,12 +1248,16 @@ fun DiaNetRootShell(state: AppState) {
                                 .padding(start = 10.dp)
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF2563EB)),
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(Color(0xFF2563EB), Color(0xFF0284C7))
+                                    )
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 Icons.Filled.Share,
-                                contentDescription = "شعار ضياء نت",
+                                contentDescription = "شعار شبكة ضياء نت",
                                 tint = Color.White,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -1429,10 +1444,10 @@ fun HomeGridScreen(
 ) {
     val items = listOf(
         GridMenuItem("CATEGORIES", "باقات الكروت", "إضافة الباقات وتحديد السعر ($categoriesCount)", Icons.Filled.List),
-        GridMenuItem("FEED_PDF", "تغذية كروت الباقات", "استيراد PDF ومعاينة العدد ($availableCount)", Icons.Filled.Add),
+        GridMenuItem("FEED_PDF", "تغذية كروت الباقات", "PDF أو نص + معاينة العدد ($availableCount)", Icons.Filled.Add),
         GridMenuItem("OFFERS", "عروض الباقات", "نقاط مستقلة وربط العروض", Icons.Filled.Star),
         GridMenuItem("ARCHIVE", "أرشيف الرسائل والكروت", "المكتمل، البديل، والناقص", Icons.Filled.Info, badge = failedCount),
-        GridMenuItem("WALLETS", "المحافظ والبنوك", "جيب، جوالي، وان كاش والوسوم", Icons.Filled.Phone),
+        GridMenuItem("WALLETS", "المحافظ والبنوك", "جيب، جوالي، وان كاش والوسوم", Icons.Filled.Share),
         GridMenuItem("MANUAL_SEND", "إرسال يدوي", "إرسال عبر SMS فقط ($usedCount مرسل)", Icons.Filled.Send),
         GridMenuItem("SALES_CUSTOMERS", "المبيعات والعملاء", "إحصاءات الفترات وتصدير التقرير", Icons.Filled.Phone),
         GridMenuItem("BACKUP", "النسخ الاحتياطي", "حفظ، استعادة، وجدولة مرنة", Icons.Filled.Refresh),
@@ -1578,6 +1593,21 @@ fun CategoriesScreen(state: AppState) {
     }
 }
 
+private fun parseCardCodesFromText(rawText: String): List<String> {
+    val result = mutableListOf<String>()
+    val seen = mutableSetOf<String>()
+    val tokens = rawText.split(Regex("[\\s,،;؛\\n\\r\\t|]+"))
+    for (rawToken in tokens) {
+        val cleaned = rawToken.trim().trim('"', '\'', '[', ']', '(', ')')
+        if (cleaned.matches(Regex("[A-Za-z0-9_-]{4,28}")) && cleaned.any { it.isLetterOrDigit() }) {
+            if (seen.add(cleaned)) {
+                result.add(cleaned)
+            }
+        }
+    }
+    return result
+}
+
 @Composable
 fun FeedPdfScreen(state: AppState) {
     val ctx = LocalContext.current
@@ -1586,131 +1616,204 @@ fun FeedPdfScreen(state: AppState) {
     var selectedCat by remember(allCats) { mutableStateOf(allCats.firstOrNull()) }
     var menuExpanded by remember { mutableStateOf(false) }
     var extractedPreview by remember { mutableStateOf<List<String>>(emptyList()) }
+    var manualTextInput by remember { mutableStateOf("") }
     var loadingPdf by remember { mutableStateOf(false) }
 
     val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             loadingPdf = true
-            val codes = withContext(Dispatchers.IO) {
-                extractCodesFromPdfUri(ctx, uri)
+            val (codes, statusMsg) = withContext(Dispatchers.IO) {
+                extractCodesFromPdfUriWithStatus(ctx, uri)
             }
             extractedPreview = codes
             loadingPdf = false
+            DiaNetStore.updateStateAndSave { it.copy(statusBanner = statusMsg) }
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
         if (allCats.isEmpty()) {
-            Text("أنشئ باقة أولاً من قسم (باقات الكروت) أو (عروض الباقات).")
-            return
+            item {
+                Text("أنشئ باقة أولاً من قسم (باقات الكروت) أو (عروض الباقات).")
+            }
+            return@LazyColumn
         }
 
-        Box {
-            OutlinedButton(
-                onClick = { menuExpanded = true },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = selectedCat?.let { "الباقة: ${it.name}${if (it.isOfferOnly) " [عرض]" else " (${it.price} ر.ي)"}" } ?: "اختر الباقة",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+        item {
+            Box {
+                OutlinedButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = selectedCat?.let { "الباقة: ${it.name}${if (it.isOfferOnly) " [عرض]" else " (${it.price} ر.ي)"}" } ?: "اختر الباقة",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                    allCats.forEach { cat ->
+                        DropdownMenuItem(
+                            text = { Text("${cat.name} (${cat.availableCards.size} متاح)") },
+                            onClick = {
+                                selectedCat = cat
+                                menuExpanded = false
+                            }
+                        )
+                    }
+                }
             }
-            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                allCats.forEach { cat ->
-                    DropdownMenuItem(
-                        text = { Text("${cat.name} (${cat.availableCards.size} متاح)") },
-                        onClick = {
-                            selectedCat = cat
-                            menuExpanded = false
+        }
+
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("اختيار ملف PDF")
+                }
+
+                Button(
+                    enabled = extractedPreview.isNotEmpty() && selectedCat != null && !loadingPdf,
+                    onClick = {
+                        val target = selectedCat ?: return@Button
+                        val existingSet = target.availableCards.toSet() + target.usedCards.toSet()
+                        val freshCodes = extractedPreview.filterNot { existingSet.contains(it) }
+                        target.availableCards.addAll(freshCodes)
+                        DiaNetStore.updateStateAndSave {
+                            it.copy(statusBanner = "تمت إضافة ${freshCodes.size} كرتاً إلى ${target.name}")
                         }
+                        extractedPreview = emptyList()
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("اعتماد (${extractedPreview.size})")
+                }
+            }
+        }
+
+        item {
+            Card(shape = RoundedCornerShape(12.dp)) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("إضافة كروت نصياً (كل كرت في سطر أو مفصول بفاصلة/مسافة)", fontWeight = FontWeight.Bold)
+                    OutlinedTextField(
+                        value = manualTextInput,
+                        onValueChange = { manualTextInput = it },
+                        label = { Text("ألصق أكواد الكروت هنا") },
+                        minLines = 3,
+                        maxLines = 6,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        enabled = manualTextInput.isNotBlank() && selectedCat != null,
+                        onClick = {
+                            val target = selectedCat ?: return@Button
+                            val parsed = parseCardCodesFromText(manualTextInput)
+                            if (parsed.isEmpty()) {
+                                DiaNetStore.updateStateAndSave {
+                                    it.copy(statusBanner = "لم يتم العثور على أكواد صالحة في النص المدخل")
+                                }
+                                return@Button
+                            }
+                            val existingSet = target.availableCards.toSet() + target.usedCards.toSet()
+                            val freshCodes = parsed.filterNot { existingSet.contains(it) }
+                            target.availableCards.addAll(freshCodes)
+                            DiaNetStore.updateStateAndSave {
+                                it.copy(
+                                    statusBanner = "تمت إضافة ${freshCodes.size} كرتاً نصياً إلى ${target.name} (المكرر مستبعد: ${parsed.size - freshCodes.size})"
+                                )
+                            }
+                            manualTextInput = ""
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("إضافة الكروت النصية إلى الباقة")
+                    }
+                }
+            }
+        }
+
+        if (loadingPdf) {
+            item {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+        }
+
+        item {
+            Card(shape = RoundedCornerShape(12.dp)) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("عدد الكروت المستخرجة والجاهزة للرفع: ${extractedPreview.size}", fontWeight = FontWeight.Bold)
+                    Text("آخر 20 كرتاً مستخرجاً للمطابقة قبل الاعتماد:", fontSize = 12.sp)
+                    val last20 = extractedPreview.takeLast(20)
+                    Text(
+                        text = if (last20.isEmpty()) "—" else last20.joinToString("  •  "),
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp
                     )
                 }
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
-                onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("اختيار ملف PDF")
-            }
-
-            Button(
-                enabled = extractedPreview.isNotEmpty() && selectedCat != null && !loadingPdf,
-                onClick = {
-                    val target = selectedCat ?: return@Button
-                    val existingSet = target.availableCards.toSet() + target.usedCards.toSet()
-                    val freshCodes = extractedPreview.filterNot { existingSet.contains(it) }
-                    target.availableCards.addAll(freshCodes)
-                    DiaNetStore.updateStateAndSave {
-                        it.copy(statusBanner = "تمت إضافة ${freshCodes.size} كرتاً إلى ${target.name}")
-                    }
-                    extractedPreview = emptyList()
-                },
-                modifier = Modifier.weight(1f)
-            ) {
-                Text("اعتماد (${extractedPreview.size})")
-            }
-        }
-
-        if (loadingPdf) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        }
-
-        Card(shape = RoundedCornerShape(12.dp)) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("عدد الكروت المستخرجة والجاهزة للرفع: ${extractedPreview.size}", fontWeight = FontWeight.Bold)
-                Text("آخر 20 كرتاً مستخرجاً للمطابقة قبل الاعتماد:", fontSize = 12.sp)
-                val last20 = extractedPreview.takeLast(20)
-                Text(
-                    text = if (last20.isEmpty()) "—" else last20.joinToString("  •  "),
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp
-                )
-            }
-        }
-
         selectedCat?.let { cat ->
-            Card(shape = RoundedCornerShape(12.dp)) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("حالة الباقة الآن: ${cat.name}", fontWeight = FontWeight.Bold)
-                    Text("إجمالي الكروت المتاحة: ${cat.availableCards.size}")
-                    Text(
-                        text = "آخر 20 كرتاً متاحاً في المخزون: ${cat.availableCards.takeLast(20).joinToString(" • ").ifBlank { "لا يوجد" }}",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp
-                    )
+            item {
+                Card(shape = RoundedCornerShape(12.dp)) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("حالة الباقة الآن: ${cat.name}", fontWeight = FontWeight.Bold)
+                        Text("إجمالي الكروت المتاحة: ${cat.availableCards.size}")
+                        Text(
+                            text = "آخر 20 كرتاً متاحاً في المخزون: ${cat.availableCards.takeLast(20).joinToString(" • ").ifBlank { "لا يوجد" }}",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp
+                        )
+                    }
                 }
             }
         }
     }
 }
 
-private fun extractCodesFromPdfUri(context: Context, uri: Uri): List<String> {
+private fun extractCodesFromPdfUriWithStatus(context: Context, uri: Uri): Pair<List<String>, String> {
     val result = mutableListOf<String>()
     val seen = mutableSetOf<String>()
-    try {
-        context.contentResolver.openInputStream(uri)?.use { input ->
+    return try {
+        val inputStream = context.contentResolver.openInputStream(uri)
+            ?: return emptyList<String>() to "تعذر فتح ملف PDF المختار"
+
+        inputStream.use { input ->
             PDDocument.load(input).use { doc ->
                 val stripper = PDFTextStripper()
                 val text = stripper.getText(doc)
-                val matches = Regex("\\b[A-Za-z0-9]{6,16}\\b").findAll(text)
+                if (text.isBlank()) {
+                    return emptyList<String>() to "ملف PDF لا يحتوي على نص قابل للقراءة"
+                }
+                val matches = Regex("[A-Za-z0-9_-]{4,24}").findAll(text)
                 for (m in matches) {
-                    val token = m.value
-                    if (token.any { it.isLetter() } && seen.add(token)) {
+                    val token = m.value.trim()
+                    if (token.any { it.isLetterOrDigit() } && seen.add(token)) {
                         result.add(token)
                     }
                 }
             }
         }
-    } catch (_: Exception) {
+
+        if (result.isEmpty()) {
+            emptyList<String>() to "تمت قراءة الملف ولكن لم يتم العثور على رموز مطابقة"
+        } else {
+            result to "تم استخراج ${result.size} كرتاً وجاهز للاعتماد"
+        }
+    } catch (e: Exception) {
+        emptyList<String>() to "خطأ أثناء قراءة PDF: ${e.localizedMessage ?: "تعذر التحليل"}"
     }
-    return result
 }
 
 @Composable
@@ -1730,7 +1833,7 @@ fun OffersScreen(state: AppState) {
         item {
             Card(shape = RoundedCornerShape(14.dp)) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("إضافة باقة عرض مجانية (تُغذّى عبر PDF)", fontWeight = FontWeight.Bold)
+                    Text("إضافة باقة عرض مجانية (تُغذّى عبر PDF أو نص)", fontWeight = FontWeight.Bold)
                     OutlinedTextField(
                         value = offerName,
                         onValueChange = { offerName = it },
@@ -2269,6 +2372,8 @@ fun SettingsScreen(state: AppState) {
     val sims = remember { DiaNetStore.getAvailableSims(ctx) }
     var adminPhone by remember { mutableStateOf(state.adminPhone) }
     var lowStockText by remember { mutableStateOf(state.lowStockThreshold.toString()) }
+    var notifyFailure by remember { mutableStateOf(state.notifyAdminOnFailure) }
+    var notifyLowStock by remember { mutableStateOf(state.notifyAdminOnLowStock) }
     var selectedSim by remember { mutableIntStateOf(state.selectedSimSubId) }
     var promoText by remember { mutableStateOf(state.promoFooter) }
     var doubleSpace by remember { mutableStateOf(state.footerDoubleSpace) }
@@ -2287,7 +2392,7 @@ fun SettingsScreen(state: AppState) {
         item {
             Card(shape = RoundedCornerShape(14.dp)) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("إعدادات الإدارة والمراقبة والشرائح", fontWeight = FontWeight.Bold)
+                    Text("إعدادات الإدارة والطوارئ والمراقبة والشرائح", fontWeight = FontWeight.Bold)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -2310,10 +2415,28 @@ fun SettingsScreen(state: AppState) {
                     OutlinedTextField(
                         value = adminPhone,
                         onValueChange = { adminPhone = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("رقم الإدارة لتنبيهات الفشل ونقص المخزون") },
+                        label = { Text("رقم الإدارة لتنبيهات الطوارئ (SMS)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("تنبيه الإدارة عند فشل الإرسال / مراجعة العملية")
+                        Switch(checked = notifyFailure, onCheckedChange = { notifyFailure = it })
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("تنبيه الإدارة عند نقص أو نفاد المخزون")
+                        Switch(checked = notifyLowStock, onCheckedChange = { notifyLowStock = it })
+                    }
 
                     OutlinedTextField(
                         value = lowStockText,
@@ -2362,6 +2485,8 @@ fun SettingsScreen(state: AppState) {
                                     autoThemeByTime = autoTheme,
                                     adminPhone = adminPhone.trim(),
                                     lowStockThreshold = threshold,
+                                    notifyAdminOnFailure = notifyFailure,
+                                    notifyAdminOnLowStock = notifyLowStock,
                                     selectedSimSubId = selectedSim,
                                     promoFooter = promoText,
                                     footerDoubleSpace = doubleSpace,

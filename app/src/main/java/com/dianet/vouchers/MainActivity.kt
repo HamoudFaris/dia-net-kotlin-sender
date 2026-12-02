@@ -2144,7 +2144,7 @@ fun BackupScreen(state: AppState) {
                         onClick = { DiaNetStore.createManualBackup("نسخة احتياطية فورية") },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Filled.Save, contentDescription = null)
+                        Icon(Icons.Filled.Check, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
                         Text("حفظ نسخة احتياطية الآن")
                     }

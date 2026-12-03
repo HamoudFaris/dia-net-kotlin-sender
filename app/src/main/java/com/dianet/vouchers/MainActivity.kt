@@ -267,12 +267,57 @@ object DiaNetStore {
     private var appContext: Context? = null
 
     fun init(context: Context) {
-        appContext = context.applicationContext
-        PDFBoxResourceLoader.init(appContext)
-        ensureAlertChannel(context.applicationContext)
-        loadFromPrefs(context.applicationContext)
-        applyAutoThemeIfNeeded()
-        checkScheduledBackup()
+        val ctx = context.applicationContext
+        appContext = ctx
+        try {
+            PDFBoxResourceLoader.init(ctx)
+        } catch (_: Throwable) {
+        }
+        try {
+            ensureAlertChannel(ctx)
+        } catch (_: Throwable) {
+        }
+        try {
+            loadFromPrefs(ctx)
+        } catch (_: Throwable) {
+        }
+        try {
+            applyAutoThemeIfNeeded()
+        } catch (_: Throwable) {
+        }
+        try {
+            checkScheduledBackup()
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun saveCrashLog(context: Context, throwable: Throwable) {
+        try {
+            val sw = java.io.StringWriter()
+            val pw = java.io.PrintWriter(sw)
+            throwable.printStackTrace(pw)
+            pw.flush()
+            val fullTrace = "${throwable.javaClass.name}: ${throwable.message ?: ""}\n\n$sw"
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString("last_crash_report", fullTrace)
+                .apply()
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun getAndClearCrashLog(context: Context): String? {
+        return try {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val report = prefs.getString("last_crash_report", null)
+            if (report != null) {
+                prefs.edit().remove("last_crash_report").apply()
+            }
+            report
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun ensureAlertChannel(ctx: Context) {
@@ -713,12 +758,13 @@ object DiaNetStore {
             return emptyList()
         }
         return try {
-            val subMgr = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as SubscriptionManager
+            val subMgr = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
+                ?: return emptyList()
             subMgr.activeSubscriptionInfoList?.mapIndexed { idx, info ->
                 val title = info.displayName?.toString()?.takeIf { it.isNotBlank() } ?: "شريحة ${idx + 1}"
                 SimOption(info.subscriptionId, "SIM ${idx + 1}: $title")
             } ?: emptyList()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             emptyList()
         }
     }
@@ -1116,22 +1162,120 @@ class DiaNetNotificationListener : NotificationListenerService() {
 
 // ==================== MAIN ACTIVITY & UI ====================
 
+class CrashReportActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val reportText = intent.getStringExtra("crash_report")
+            ?: DiaNetStore.getAndClearCrashLog(this)
+            ?: "لا توجد تفاصيل خطأ محفوظة"
+
+        setContent {
+            val clipboard = LocalClipboardManager.current
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                DiaNetTheme(dark = true) {
+                    Scaffold(
+                        topBar = {
+                            TopAppBar(
+                                title = { Text("تقرير سبب الانهيار الفوري", fontWeight = FontWeight.Bold) }
+                            )
+                        }
+                    ) { pad ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(pad)
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "تم التقاط الخطأ قبل إغلاق التطبيق. انسخه وأرسله مباشرة لحله:",
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFFCA5A5)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { clipboard.setText(AnnotatedString(reportText)) },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("نسخ التقرير كاملاً")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        startActivity(Intent(this@CrashReportActivity, MainActivity::class.java))
+                                        finish()
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("إعادة تشغيل التطبيق")
+                                }
+                            }
+                            Card(
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).fillMaxWidth()
+                            ) {
+                                LazyColumn(modifier = Modifier.fillMaxSize().padding(10.dp)) {
+                                    item {
+                                        Text(
+                                            text = reportText,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 class MainActivity : ComponentActivity() {
     private val smsReceiver = SmsDepositReceiver()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        DiaNetStore.init(this)
-
-        val filter = IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION).apply {
-            priority = 999
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                DiaNetStore.saveCrashLog(applicationContext, throwable)
+                val crashIntent = Intent(applicationContext, CrashReportActivity::class.java).apply {
+                    putExtra("crash_report", "${throwable.javaClass.name}: ${throwable.message ?: ""}\n\n${throwable.stackTraceToString()}")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                }
+                applicationContext.startActivity(crashIntent)
+            } catch (_: Throwable) {
+            }
+            previousHandler?.uncaughtException(thread, throwable)
         }
-        ContextCompat.registerReceiver(
-            this,
-            smsReceiver,
-            filter,
-            ContextCompat.RECEIVER_EXPORTED
-        )
+
+        super.onCreate(savedInstanceState)
+
+        val savedCrash = DiaNetStore.getAndClearCrashLog(this)
+        if (!savedCrash.isNullOrBlank()) {
+            startActivity(Intent(this, CrashReportActivity::class.java).putExtra("crash_report", savedCrash))
+        }
+
+        try {
+            DiaNetStore.init(this)
+        } catch (t: Throwable) {
+            DiaNetStore.saveCrashLog(this, t)
+            startActivity(Intent(this, CrashReportActivity::class.java).putExtra("crash_report", t.stackTraceToString()))
+            return
+        }
+
+        try {
+            val filter = IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION).apply {
+                priority = 999
+            }
+            ContextCompat.registerReceiver(
+                this,
+                smsReceiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED
+            )
+        } catch (_: Throwable) {
+        }
 
         setContent {
             val state by DiaNetStore.state.collectAsState()
@@ -1140,20 +1284,23 @@ class MainActivity : ComponentActivity() {
             ) {}
 
             LaunchedEffect(Unit) {
-                val needed = buildList {
-                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECEIVE_SMS) != PackageManager.PERMISSION_GRANTED)
-                        add(Manifest.permission.RECEIVE_SMS)
-                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED)
-                        add(Manifest.permission.READ_SMS)
-                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED)
-                        add(Manifest.permission.SEND_SMS)
-                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED)
-                        add(Manifest.permission.READ_PHONE_STATE)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                    ) add(Manifest.permission.POST_NOTIFICATIONS)
+                try {
+                    val needed = buildList {
+                        if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECEIVE_SMS) != PackageManager.PERMISSION_GRANTED)
+                            add(Manifest.permission.RECEIVE_SMS)
+                        if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED)
+                            add(Manifest.permission.READ_SMS)
+                        if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED)
+                            add(Manifest.permission.SEND_SMS)
+                        if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED)
+                            add(Manifest.permission.READ_PHONE_STATE)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                        ) add(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    if (needed.isNotEmpty()) permissionLauncher.launch(needed.toTypedArray())
+                } catch (_: Throwable) {
                 }
-                if (needed.isNotEmpty()) permissionLauncher.launch(needed.toTypedArray())
             }
 
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -1167,7 +1314,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         try {
             unregisterReceiver(smsReceiver)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
         super.onDestroy()
     }

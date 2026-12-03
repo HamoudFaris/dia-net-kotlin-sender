@@ -28,6 +28,10 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".CrashReportActivity"
+            android:exported="false" />
+
         <service
             android:name=".DiaNetNotificationListener"
             android:exported="true"

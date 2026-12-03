@@ -1596,6 +1596,15 @@ fun CategoriesScreen(state: AppState) {
 private fun parseCardCodesFromText(rawText: String): List<String> {
     val result = mutableListOf<String>()
     val seen = mutableSetOf<String>()
+
+    val blockedLower = setOf(
+        "رمز", "الدخول", "دخول",
+        "dia", "net", "nef", "wifi", "d.net",
+        "780764759", "100", "200", "250", "500", "1000",
+        "ريال", "أيام", "يوم", "الصلاحية", "لا", "يوجد", "تحديد", "بالساعات",
+        "إستخدم", "استخدم", "رصيدك", "كاملا", "خلال", "فترة"
+    )
+
     val normalizedSeparators = rawText
         .replace(',', ' ')
         .replace('،', ' ')
@@ -1606,10 +1615,15 @@ private fun parseCardCodesFromText(rawText: String): List<String> {
     val tokens = normalizedSeparators.split(Regex("\\s+"))
     for (rawToken in tokens) {
         val cleaned = rawToken.trim().trim('"', '\'', '[', ']', '(', ')')
-        if (cleaned.length in 3..40 && cleaned.any { it.isLetterOrDigit() }) {
-            if (seen.add(cleaned)) {
-                result.add(cleaned)
-            }
+        if (cleaned.length !in 4..32) continue
+        if (cleaned.any { it.code in 0x0600..0x06FF }) continue
+        if (blockedLower.contains(cleaned.lowercase(Locale.ROOT))) continue
+
+        val hasLetter = cleaned.any { it in 'a'..'z' || it in 'A'..'Z' }
+        val hasDigit = cleaned.any { it.isDigit() }
+
+        if (hasLetter && hasDigit && seen.add(cleaned)) {
+            result.add(cleaned)
         }
     }
     return result
@@ -1875,14 +1889,14 @@ private fun extractCodesFromPdfUriWithStatus(context: Context, uri: Uri): Pair<L
         }
 
         if (text.isBlank()) {
-            return emptyList<String>() to "ملف PDF لا يحتوي على نص قابل للقراءة"
+            return emptyList<String>() to "ملف PDF لا يحتوي على نص قابل للقراءة في طبقة النص"
         }
 
         val codes = parseCardCodesFromText(text)
         if (codes.isEmpty()) {
-            emptyList<String>() to "تمت قراءة الملف ولكن لم يتم العثور على أكواد صالحة"
+            emptyList<String>() to "تمت قراءة طبقة النص ولكن لم يتم العثور على أكواد صالحة"
         } else {
-            codes to "تم استخراج ${codes.size} كرتاً حسب المسافات والأسطر (مع الحفاظ على حالة الأحرف)"
+            codes to "تم استخراج ${codes.size} كرتاً من طبقة النص (مع الحفاظ الكامل على حالة الأحرف)"
         }
     } catch (e: Exception) {
         emptyList<String>() to "خطأ أثناء قراءة PDF: ${e.localizedMessage ?: "تعذر التحليل"}"

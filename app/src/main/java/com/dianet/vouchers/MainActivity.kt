@@ -1162,6 +1162,7 @@ class DiaNetNotificationListener : NotificationListenerService() {
 
 // ==================== MAIN ACTIVITY & UI ====================
 
+@OptIn(ExperimentalMaterial3Api::class)
 class CrashReportActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

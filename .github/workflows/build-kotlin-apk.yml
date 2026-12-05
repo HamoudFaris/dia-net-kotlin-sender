@@ -2,7 +2,7 @@ name: Build Kotlin APK
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "v2" ]
   workflow_dispatch:
 
 jobs:
@@ -19,38 +19,20 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Install ImageMagick for full-bleed icons
+      - name: Install ImageMagick
         run: |
           sudo apt-get update -y
           sudo apt-get install -y imagemagick
 
-      - name: Generate full-bleed launcher icons from logo_dianet.jpg
+      - name: Generate legacy launcher icons (Android 7.x) from logo
         run: |
           SRC="app/src/main/res/drawable/logo_dianet.jpg"
-          if [ ! -f "$SRC" ]; then
-            echo "Error: Missing $SRC"
-            exit 1
-          fi
-
-          rm -rf app/src/main/res/mipmap-anydpi-v26
-
-          declare -A DENSITIES=(
-            ["mipmap-mdpi"]=48
-            ["mipmap-hdpi"]=72
-            ["mipmap-xhdpi"]=96
-            ["mipmap-xxhdpi"]=144
-            ["mipmap-xxxhdpi"]=192
-          )
-
+          [ -f "$SRC" ] || { echo "Missing $SRC"; exit 1; }
+          declare -A DENSITIES=( ["mipmap-mdpi"]=48 ["mipmap-hdpi"]=72 ["mipmap-xhdpi"]=96 ["mipmap-xxhdpi"]=144 ["mipmap-xxxhdpi"]=192 )
           for dir in "${!DENSITIES[@]}"; do
             size="${DENSITIES[$dir]}"
             mkdir -p "app/src/main/res/$dir"
-            convert "$SRC" \
-              -resize "${size}x${size}^" \
-              -gravity center \
-              -extent "${size}x${size}" \
-              -strip \
-              "app/src/main/res/$dir/ic_launcher.png"
+            convert "$SRC" -resize "${size}x${size}^" -gravity center -extent "${size}x${size}" -strip "app/src/main/res/$dir/ic_launcher.png"
             cp "app/src/main/res/$dir/ic_launcher.png" "app/src/main/res/$dir/ic_launcher_round.png"
           done
 
@@ -59,10 +41,14 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Run unit tests (logic)
+        continue-on-error: true
+        run: gradle testDebugUnitTest --no-daemon
+
       - name: Assemble Debug APK
         run: gradle assembleDebug --no-daemon
 
-      - name: Upload Debug APK Artifact
+      - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: dia-net-kotlin-debug-apk
